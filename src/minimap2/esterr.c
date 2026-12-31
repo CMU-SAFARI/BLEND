@@ -33,6 +33,10 @@ void mm_est_err(const mm_idx_t *mi, int qlen, int n_regs, mm_reg1_t *regs, const
 	uint64_t sum_k = 0;
 	float avg_k;
 
+	if (mi->flag & MM_I_BLEND) { // BLEND seeds have spans of different lengths
+		mm_blend_est_err(mi, qlen, n_regs, regs, a, n, mini_pos);
+		return;
+	}
 	if (n == 0) return;
 	for (i = 0; i < n; ++i)
 		sum_k += mini_pos[i] >> 32 & 0xff;

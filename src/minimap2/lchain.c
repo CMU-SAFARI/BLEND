@@ -122,7 +122,7 @@ static inline int32_t comput_sc(const mm128_t *ai, const mm128_t *aj, int32_t ma
 	if (sidi == sidj && dd > bw) return INT32_MIN;
 	if (n_seg > 1 && !is_cdna && sidi == sidj && dr > max_dist_y) return INT32_MIN;
 	dg = dr < dq? dr : dq;
-	q_span = aj->y>>32&0xff;
+	q_span = MM_A_SPAN(aj->y);
 	sc = q_span < dg? q_span : dg;
 	if (dd || dg > q_span) {
 		float lin_pen, log_pen;
@@ -139,7 +139,7 @@ static inline int32_t comput_sc(const mm128_t *ai, const mm128_t *aj, int32_t ma
 
 /* Input:
  *   a[].x: rev<<63 | tid<<32 | tpos
- *   a[].y: flags<<40 | q_span<<32 | q_pos
+ *   a[].y: flags<<56 | q_span<<32 | q_pos
  * Output:
  *   n_u: #chains
  *   u[]: score<<32 | #anchors (sum of lower 32 bits of u[] is the returned length of a[])
@@ -168,7 +168,7 @@ mm128_t *mg_lchain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int 
 	// fill the score and backtrack arrays
 	for (i = 0, max_ii = -1; i < n; ++i) {
 		int64_t max_j = -1, end_j;
-		int32_t max_f = a[i].y>>32&0xff, n_skip = 0;
+		int32_t max_f = MM_A_SPAN(a[i].y), n_skip = 0;
 		while (st < i && (a[i].x>>32 != a[st].x>>32 || a[i].x > a[st].x + max_dist_x)) ++st;
 		if (i - st > max_iter) st = i - max_iter;
 		for (j = i - 1; j >= st; --j) {
@@ -235,7 +235,7 @@ static inline int32_t comput_sc_simple(const mm128_t *ai, const mm128_t *aj, flo
 	dr = (int32_t)(ai->x - aj->x);
 	*width = dd = dr > dq? dr - dq : dq - dr;
 	dg = dr < dq? dr : dq;
-	q_span = aj->y>>32&0xff;
+	q_span = MM_A_SPAN(aj->y);
 	sc = q_span < dg? q_span : dg;
 	if (exact) *exact = (dd == 0 && dg <= q_span);
 	if (dd || dq > q_span) {
@@ -275,7 +275,7 @@ mm128_t *mg_lchain_rmq(int max_dist, int max_dist_inner, int bw, int max_chn_ski
 	// fill the score and backtrack arrays
 	for (i = i0 = 0; i < n; ++i) {
 		int64_t max_j = -1;
-		int32_t q_span = a[i].y>>32&0xff, max_f = q_span;
+		int32_t q_span = MM_A_SPAN(a[i].y), max_f = q_span;
 		lc_elem_t s, *q, *r, lo, hi;
 		// add in-range anchors
 		if (i0 < i && a[i0].x != a[i].x) {

@@ -16,10 +16,11 @@
 #define MM_DBG_PRINT_CHAIN   0x10
 #define MM_DBG_SEED_FREQ     0x20
 
-#define MM_SEED_LONG_JOIN  (1ULL<<40)
-#define MM_SEED_IGNORE     (1ULL<<41)
-#define MM_SEED_TANDEM     (1ULL<<42)
-#define MM_SEED_SELF       (1ULL<<43)
+// anchor flags in a[].y: at bits 56-59 (minimap2: 40-43), so that the span below them can be 14 bits wide; see MM_A_SPAN()
+#define MM_SEED_LONG_JOIN  (1ULL<<56)
+#define MM_SEED_IGNORE     (1ULL<<57)
+#define MM_SEED_TANDEM     (1ULL<<58)
+#define MM_SEED_SELF       (1ULL<<59)
 
 #define MM_SEED_SEG_SHIFT  48
 #define MM_SEED_SEG_MASK   (0xffULL<<(MM_SEED_SEG_SHIFT))
@@ -71,6 +72,42 @@ void radix_sort_64(uint64_t *beg, uint64_t *end);
 uint32_t ks_ksmall_uint32_t(size_t n, uint32_t arr[], size_t kk);
 
 void mm_sketch(void *km, const char *str, int len, int w, int k, uint32_t rid, int is_hpc, mm128_v *p);
+
+/* ---- BLEND seeds (blend_mm.c) ---- */
+// Span of an anchor: bits 32-45 of a[].y. minimap2 keeps 8 bits (32-39) with the anchor flags right above; a BLEND
+// seed can span more, so the flags moved up (see MM_SEED_LONG_JOIN) and the span is one 14-bit field.
+#include "blend.h" // BLEND_SPAN_BITS: the only place where the width of the span is set
+#define MM_SPAN_MASK       ((1U << BLEND_SPAN_BITS) - 1)
+#define MM_SPAN_HI_MASK    (MM_SPAN_MASK >> 8) // the bits above minimap2's own 8-bit span field
+#if BLEND_SPAN_BITS < 8 || 32 + BLEND_SPAN_BITS > MM_SEED_SEG_SHIFT // the upper limit, 14 bits, is checked in blend.h
+#error "BLEND_SPAN_BITS: the span must have at least 8 bits (minimap2's own span field) and must not reach the segment number of an anchor"
+#endif
+#define MM_A_SPAN(y)       ((int32_t)((y) >> 32 & MM_SPAN_MASK))
+#define MM_A_SPAN_PACK(s)  ((uint64_t)((s) & MM_SPAN_MASK) << 32)
+// a[].y with the flags at minimap2's bits 40-43 and the upper span bits at 56-61: the value hashed to order
+// equal-score chains in mm_gen_regs(). For minimizers this is exactly what minimap2 hashes, so ties are broken as before.
+#define MM_A_Y_HASH(y)     (((y) & 0x00ff00ffffffffffULL) | ((y) >> 56 & 0xf) << 40 | ((y) >> 40 & MM_SPAN_HI_MASK) << 56)
+// Span of a query seed: 8 bits in x as before; BLEND puts the next 6 bits above the segment number in y (bits 40-45).
+#define MM_MZ_SPAN(p)      ((uint32_t)(((p)->x & 0xff) | ((p)->y >> 40 & MM_SPAN_HI_MASK) << 8))
+void mm_blend_sketch(void *km, const char *str, int len, int w, int k, uint32_t rid, int idx_flag, int wide_span, mm128_v *p);
+int mm_blend_cut_ok(const mm_mapopt_t *opt, const mm_idx_t *mi, int qlen, uint8_t *const qseq0[2], const mm128_t *a, int at_start);
+void mm_blend_trim_ends(const mm_mapopt_t *opt, const mm_idx_t *mi, int qlen, uint8_t *const qseq0[2], const mm128_t *a, int at_start, int32_t *as, int32_t *cnt);
+void mm_blend_est_err(const mm_idx_t *mi, int qlen, int n_regs, mm_reg1_t *regs, const mm128_t *a, int32_t n, const uint64_t *mini_pos);
+/* ---- BLEND as the default (blend_presets.c) ---- */
+int mm_blend_set_opt(const char *preset, mm_idxopt_t *io, mm_mapopt_t *mo);
+int mm_blend_check(int blend_on, const mm_idxopt_t *io);
+void mm_blend_note(int blend_on, const mm_idxopt_t *io);
+const char *mm_blend_version(void);
+// seeds of one sequence for an index with these flags: minimizers, or BLEND seeds; is_query: keep the full seed span
+static inline void mm_sketch_idx(void *km, const char *str, int len, int w, int k, uint32_t rid, int idx_flag, int is_query, mm128_v *p)
+{
+	if (idx_flag & MM_I_BLEND) mm_blend_sketch(km, str, len, w, k, rid, idx_flag, is_query, p);
+	else mm_sketch(km, str, len, w, k, rid, idx_flag & MM_I_HPC, p);
+}
+static inline int mm_idxopt_flag(const mm_idxopt_t *o) // index flag with the BLEND parameters packed in
+{
+	return (o->flag & MM_I_BLEND)? (int)o->flag | MM_I_BLEND_PACK(o->blend_bits, o->blend_n) : (int)o->flag;
+}
 
 mm_seed_t *mm_collect_matches(void *km, int *_n_m, int qlen, int max_occ, int max_max_occ, int dist, const mm_idx_t *mi, const mm128_v *mv, int64_t *n_a, int *rep_len, int *n_mini_pos, uint64_t **mini_pos);
 void mm_seed_mz_flt(void *km, mm128_v *mv, int32_t q_occ_max, float q_occ_frac);

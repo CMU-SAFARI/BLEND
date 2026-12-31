@@ -1,12 +1,14 @@
 # Reproducing the results in the paper
 
+We generated the results in the paper using version 1.0 of BLEND ([v.1.0.0](https://github.com/CMU-SAFARI/BLEND/tree/v.1.0.0)) and the versions of the tools listed below. The scripts in this directory work with the current version of BLEND and with minimap2 v2.31, the version that the current BLEND includes.
+
 ## Prerequisites
 
 We compare BLEND with Minimap2 (for finding overlapping reads and read mapping), MHAP (for finding overlapping reads), LRA (for read mapping), Winnowmap (for read mapping), and S-conLSH (for read mapping). We specify the versions we use for each tool in our submission in Supplementary Table S3.
 
 We list the links to download and compile each tool for comparison below:
 
-* [Minimap2 (v2.24)](https://github.com/lh3/minimap2/releases/tag/v2.24)
+* [Minimap2 (v2.31)](https://github.com/lh3/minimap2/releases/tag/v2.31)
 * [MHAP (v2.1.3 -- via conda)](https://anaconda.org/bioconda/mhap/2.1.3/download/noarch/mhap-2.1.3-hdfd78af_1.tar.bz2)
 * [LRA (v1.3.2 -- via conda)](https://anaconda.org/bioconda/lra/1.3.2/download/linux-64/lra-1.3.2-ha140323_0.tar.bz2)
 * [Winnowmap (v2.03 -- via conda)](https://anaconda.org/bioconda/winnowmap/2.03/download/linux-64/winnowmap-2.03-h2e03b76_0.tar.bz2)
@@ -19,6 +21,7 @@ We use various tools to process and analyze the data we generate using each tool
 * [miniasm](https://github.com/lh3/miniasm/tree/ce615d1d6b8678d38f2f9d27c9dccd944436ae75)
 * [MUMmer v4.0.0rc1](https://github.com/mummer4/mummer/releases/tag/v4.0.0rc1)
 * [Seqtk](https://github.com/lh3/seqtk)
+* [k8](https://github.com/attractivechaos/k8) (to run `paftools.js`)
 * [BamUtil v1.0.15](https://github.com/statgen/bamUtil/releases/tag/v1.0.15)
 * [bedtools v2.30.0](https://github.com/arq5x/bedtools2/releases/tag/v2.30.0)
 * [mosdepth v0.3.2](https://github.com/brentp/mosdepth/releases/tag/v0.3.2)
@@ -53,6 +56,8 @@ cd .. #going back to the test directory
 ```
 
 Now that you have downloaded all the datasets, we can start running all the tools to collect the results.
+
+The scripts of BLEND and Minimap2 below (`overlap.sh`, `read_mapping.sh`, and their SLURM versions) run all the datasets by default. To run only some of the datasets, give their names as arguments (e.g., `bash overlap.sh e.coli-pb-sequelii yeast-ont-pbsim-100x`). The scripts that compare the results skip the tools that were not run.
 
 ## Finding Overlapping Reads
 
@@ -442,11 +447,15 @@ The [figures](./figures/) directory includes two subdirectories for the applicat
 ### Generating the Fuzzy Seed Matching Statistics Figure (Figure 7)
 
 ```bash
-#Overlap statistics (Figure 7)
+#Fuzzy seed matching statistics (Figure 7)
 cd figures/fuzzy_seed_matching/
+
+#Finds the non-identical seeds with the same hash value and writes their numbers to fuzzy_matches.csv. Needs samtools and bowtie (version 1).
+bash generate_data.sh
+
 bash run.sh
 
-cd ../../../
+cd ../../
 ```
 
 ### Generating the Performance and Peak Memory Usage Figures
@@ -474,7 +483,7 @@ bash run.sh
 
 cd ../
 #Read mapping between BLEND-I and BLEND-S (Supp. Figure S4)
-cd figures/read_mapping/perf-blend/
+cd ./perf-blend/
 bash run.sh
 
 cd ../../../

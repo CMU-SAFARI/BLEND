@@ -1,126 +1,100 @@
-CFLAGS=		-g -Wall -O2 -Wc++-compat -march=native -mavx2 -msse4.1 #-Wextra
+# BLEND = the BLEND library (blend.h, blend*.c) + its glue for minimap2 (blend_mm.c, blend_presets.c)
+#         + minimap2 (the folder minimap2/: the original, apart from the hooks that call the glue).
+#   make            the program ./blend. x86-64: the SSE2, SSE4.1 and AVX2 kernels are in one binary and the best
+#                   one the CPU supports is used at run time. AArch64 (Linux, Apple silicon): the NEON kernel.
+#   make avx512=1   x86-64: with the AVX-512 kernel as well
+#   make test       tests of the BLEND library (every kernel must give the seeds of the plain C code)
+#   make example    an example that uses the BLEND library without minimap2 (see README.md)
+#   make clean
+# The options of minimap2's own Makefile (asan=1, tsan=1, sse2only=1, arm_neon=1, aarch64=1) work here too.
+CFLAGS=		-g -Wall -O2
 CPPFLAGS=	-DHAVE_KALLOC
-INCLUDES=
-OBJS=		kthread.o kalloc.o misc.o bseq.o sketch.o sdust.o options.o index.o \
-			lchain.o align.o hit.o seed.o map.o format.o pe.o esterr.o splitidx.o \
-			ksw2_ll_sse.o
+INCLUDES=	-I. -Iminimap2
+MM2=		minimap2
 PROG=		blend
 LIBS=		-lm -lz -lpthread
+OBJS=		blend.o blend_scalar.o blend_mm.o blend_presets.o
+KERNELS=
+DEFS=
+MM2_ARGS=
 
-ifeq ($(arm_neon),) # if arm_neon is not defined
-ifeq ($(sse2only),) # if sse2only is not defined
-	OBJS+=ksw2_extz2_sse41.o ksw2_extd2_sse41.o ksw2_exts2_sse41.o ksw2_extz2_sse2.o ksw2_extd2_sse2.o ksw2_exts2_sse2.o ksw2_dispatch.o
-else                # if sse2only is defined
-	OBJS+=ksw2_extz2_sse.o ksw2_extd2_sse.o ksw2_exts2_sse.o
+ifneq ($(filter arm64 aarch64,$(shell uname -m)),)
+	aarch64=1
 endif
-else				# if arm_neon is defined
-	OBJS+=ksw2_extz2_neon.o ksw2_extd2_neon.o ksw2_exts2_neon.o
-    INCLUDES+=-Isse2neon
-ifeq ($(aarch64),)	#if aarch64 is not defined
-	CFLAGS+=-D_FILE_OFFSET_BITS=64 -mfpu=neon -fsigned-char
-else				#if aarch64 is defined
-	CFLAGS+=-D_FILE_OFFSET_BITS=64 -fsigned-char
+ifneq ($(aarch64),)
+	arm_neon=1
+	MM2_ARGS+=aarch64=1
+endif
+
+ifeq ($(arm_neon),)	# x86-64
+	KERNELS+=blend_sse2.o blend_sse41.o blend_avx2.o
+	DEFS+=-DBLEND_HAVE_SSE2 -DBLEND_HAVE_SSE41 -DBLEND_HAVE_AVX2
+ifneq ($(avx512),)
+	KERNELS+=blend_avx512.o
+	DEFS+=-DBLEND_HAVE_AVX512
+endif
+else				# ARM
+	KERNELS+=blend_neon.o
+	DEFS+=-DBLEND_HAVE_NEON
+	MM2_ARGS+=arm_neon=1
+ifeq ($(aarch64),)
+	CFLAGS+=-mfpu=neon
 endif
 endif
 
 ifneq ($(asan),)
 	CFLAGS+=-fsanitize=address
-	LIBS+=-fsanitize=address
+	LIBS+=-fsanitize=address -ldl
 endif
 
 ifneq ($(tsan),)
 	CFLAGS+=-fsanitize=thread
-	LIBS+=-fsanitize=thread
+	LIBS+=-fsanitize=thread -ldl
 endif
 
-.PHONY:all extra clean depend
+.PHONY:all test example clean FORCE
 .SUFFIXES:.c .o
 
 .c.o:
-		$(CC) -c $(CFLAGS) $(CPPFLAGS) $(INCLUDES) $< -o $@
+		$(CC) -c $(CFLAGS) $(CPPFLAGS) $(INCLUDES) $(DEFS) $< -o $@
 
 all:$(PROG)
 
-blend:main.o libminimap2.a
-		$(CC) $(CFLAGS) main.o -o $@ -L. -lminimap2 $(LIBS)
+$(PROG):$(OBJS) $(KERNELS) $(MM2)/main.o $(MM2)/libminimap2.a
+		$(CC) $(CFLAGS) $(OBJS) $(KERNELS) $(MM2)/main.o -o $@ -L$(MM2) -lminimap2 $(LIBS)
 
-libminimap2.a:$(OBJS)
-		$(AR) -csru $@ $(OBJS)
+# minimap2 is built by its own Makefile; it only needs to find blend.h
+$(MM2)/main.o $(MM2)/libminimap2.a:FORCE
+		+$(MAKE) -C $(MM2) CPPFLAGS="$(CPPFLAGS) -I.." $(MM2_ARGS) main.o libminimap2.a
 
-sdust:sdust.c kalloc.o kalloc.h kdq.h kvec.h kseq.h ketopt.h sdust.h
-		$(CC) -D_SDUST_MAIN $(CFLAGS) $< kalloc.o -o $@ -lz
+# each kernel is compiled for its own instruction set and only runs on a CPU that has it
+blend_sse2.o:blend_sse2.c
+		$(CC) -c $(CFLAGS) -msse2 $(CPPFLAGS) $(INCLUDES) $< -o $@
 
-# SSE-specific targets on x86/x86_64
-
-ifeq ($(arm_neon),)   # if arm_neon is defined, compile this target with the default setting (i.e. no -msse4.1)
-ksw2_ll_sse.o:ksw2_ll_sse.c ksw2.h kalloc.h
+blend_sse41.o:blend_sse41.c
 		$(CC) -c $(CFLAGS) -msse4.1 $(CPPFLAGS) $(INCLUDES) $< -o $@
-endif
 
-ksw2_extz2_sse41.o:ksw2_extz2_sse.c ksw2.h kalloc.h
-		$(CC) -c $(CFLAGS) -msse4.1 $(CPPFLAGS) -DKSW_CPU_DISPATCH $(INCLUDES) $< -o $@
+blend_avx2.o:blend_avx2.c
+		$(CC) -c $(CFLAGS) -mavx2 $(CPPFLAGS) $(INCLUDES) $< -o $@
 
-ksw2_extz2_sse2.o:ksw2_extz2_sse.c ksw2.h kalloc.h
-		$(CC) -c $(CFLAGS) -msse4.1 -mno-sse4.1 $(CPPFLAGS) -DKSW_CPU_DISPATCH -DKSW_SSE2_ONLY $(INCLUDES) $< -o $@
+blend_avx512.o:blend_avx512.c
+		$(CC) -c $(CFLAGS) -mavx512f -mavx512bw $(CPPFLAGS) $(INCLUDES) $< -o $@
 
-ksw2_extd2_sse41.o:ksw2_extd2_sse.c ksw2.h kalloc.h
-		$(CC) -c $(CFLAGS) -msse4.1 $(CPPFLAGS) -DKSW_CPU_DISPATCH $(INCLUDES) $< -o $@
+blend.o blend_scalar.o $(KERNELS):blend.h blend_priv.h blend_impl.h
+blend_mm.o blend_presets.o:blend.h $(MM2)/mmpriv.h $(MM2)/minimap.h
 
-ksw2_extd2_sse2.o:ksw2_extd2_sse.c ksw2.h kalloc.h
-		$(CC) -c $(CFLAGS) -msse4.1 -mno-sse4.1 $(CPPFLAGS) -DKSW_CPU_DISPATCH -DKSW_SSE2_ONLY $(INCLUDES) $< -o $@
+tests/test_kernels:tests/test_kernels.c blend.o blend_scalar.o $(KERNELS)
+		$(CC) $(CFLAGS) $(INCLUDES) $< blend.o blend_scalar.o $(KERNELS) -o $@ $(LIBS)
 
-ksw2_exts2_sse41.o:ksw2_exts2_sse.c ksw2.h kalloc.h
-		$(CC) -c $(CFLAGS) -msse4.1 $(CPPFLAGS) -DKSW_CPU_DISPATCH $(INCLUDES) $< -o $@
+test:tests/test_kernels
+		./tests/test_kernels
 
-ksw2_exts2_sse2.o:ksw2_exts2_sse.c ksw2.h kalloc.h
-		$(CC) -c $(CFLAGS) -msse4.1 -mno-sse4.1 $(CPPFLAGS) -DKSW_CPU_DISPATCH -DKSW_SSE2_ONLY $(INCLUDES) $< -o $@
+example/shared_seeds:example/shared_seeds.c blend.o blend_scalar.o $(KERNELS)
+		$(CC) $(CFLAGS) $(INCLUDES) $< blend.o blend_scalar.o $(KERNELS) -o $@ $(LIBS)
 
-ksw2_dispatch.o:ksw2_dispatch.c ksw2.h
-		$(CC) -c $(CFLAGS) -msse4.1 $(CPPFLAGS) -DKSW_CPU_DISPATCH $(INCLUDES) $< -o $@
-
-# NEON-specific targets on ARM
-
-ksw2_extz2_neon.o:ksw2_extz2_sse.c ksw2.h kalloc.h
-		$(CC) -c $(CFLAGS) $(CPPFLAGS) -DKSW_SSE2_ONLY -D__SSE2__ $(INCLUDES) $< -o $@
-
-ksw2_extd2_neon.o:ksw2_extd2_sse.c ksw2.h kalloc.h
-		$(CC) -c $(CFLAGS) $(CPPFLAGS) -DKSW_SSE2_ONLY -D__SSE2__ $(INCLUDES) $< -o $@
-
-ksw2_exts2_neon.o:ksw2_exts2_sse.c ksw2.h kalloc.h
-		$(CC) -c $(CFLAGS) $(CPPFLAGS) -DKSW_SSE2_ONLY -D__SSE2__ $(INCLUDES) $< -o $@
-
-# other non-file targets
+example:example/shared_seeds
+		./example/shared_seeds
 
 clean:
-		rm -fr gmon.out *.o a.out $(PROG) *~ *.a *.dSYM build dist
-
-depend:
-		(LC_ALL=C; export LC_ALL; makedepend -Y -- $(CFLAGS) $(CPPFLAGS) -- *.c)
-
-# DO NOT DELETE
-
-align.o: minimap.h mmpriv.h bseq.h kseq.h ksw2.h kalloc.h
-bseq.o: bseq.h kvec.h kalloc.h kseq.h
-esterr.o: mmpriv.h minimap.h bseq.h kseq.h
-example.o: minimap.h kseq.h
-format.o: kalloc.h mmpriv.h minimap.h bseq.h kseq.h
-hit.o: mmpriv.h minimap.h bseq.h kseq.h kalloc.h khash.h
-index.o: kthread.h bseq.h minimap.h mmpriv.h kseq.h kvec.h kalloc.h khash.h
-index.o: ksort.h
-kalloc.o: kalloc.h
-ksw2_extd2_sse.o: ksw2.h kalloc.h
-ksw2_exts2_sse.o: ksw2.h kalloc.h
-ksw2_extz2_sse.o: ksw2.h kalloc.h
-ksw2_ll_sse.o: ksw2.h kalloc.h
-kthread.o: kthread.h
-lchain.o: mmpriv.h minimap.h bseq.h kseq.h kalloc.h krmq.h
-main.o: bseq.h minimap.h mmpriv.h kseq.h ketopt.h
-map.o: kthread.h kvec.h kalloc.h sdust.h mmpriv.h minimap.h bseq.h kseq.h
-map.o: khash.h ksort.h
-misc.o: mmpriv.h minimap.h bseq.h kseq.h ksort.h
-options.o: mmpriv.h minimap.h bseq.h kseq.h
-pe.o: mmpriv.h minimap.h bseq.h kseq.h kvec.h kalloc.h ksort.h
-sdust.o: kalloc.h kdq.h kvec.h sdust.h
-seed.o: mmpriv.h minimap.h bseq.h kseq.h kalloc.h ksort.h
-sketch.o: kvec.h kalloc.h mmpriv.h minimap.h bseq.h kseq.h
-splitidx.o: mmpriv.h minimap.h bseq.h kseq.h
+		rm -fr *.o $(PROG) tests/test_kernels example/shared_seeds *.dSYM tests/*.dSYM example/*.dSYM
+		+$(MAKE) -C $(MM2) clean

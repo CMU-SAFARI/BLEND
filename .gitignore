@@ -84,3 +84,17 @@ test/figures/*/*/*.eps
 test/figures/*/*.pdf
 test/mhap/*.out
 test/mhap/*.err
+
+# BLEND build outputs
+/src/blend
+/src/tests/test_kernels
+/src/example/shared_seeds
+*.dSYM/
+
+# Outputs of test/figures/fuzzy_seed_matching/generate_data.sh
+/test/figures/fuzzy_seed_matching/collisions
+/test/figures/fuzzy_seed_matching/*_sim.csv
+/test/figures/fuzzy_seed_matching/*_kmer.csv
+/test/figures/fuzzy_seed_matching/*_stats.txt
+/test/figures/fuzzy_seed_matching/ecoli_*.fasta
+/test/figures/fuzzy_seed_matching/aligned_kmers/

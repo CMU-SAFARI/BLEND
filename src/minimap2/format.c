@@ -126,11 +126,11 @@ int mm_write_sam_hdr(const mm_idx_t *idx, const char *rg, const char *ver, int a
 			mm_sprintf_lite(&str, "@SQ\tSN:%s\tLN:%d\n", idx->seq[i].name, idx->seq[i].len);
 	}
 	if (rg) ret = sam_write_rg_line(&str, rg);
-	mm_sprintf_lite(&str, "@PG\tID:minimap2\tPN:minimap2");
+	mm_sprintf_lite(&str, "@PG\tID:blend\tPN:blend"); // BLEND: the name of this program
 	if (ver) mm_sprintf_lite(&str, "\tVN:%s", ver);
 	if (argc > 1) {
 		int i;
-		mm_sprintf_lite(&str, "\tCL:minimap2");
+		mm_sprintf_lite(&str, "\tCL:blend");
 		for (i = 1; i < argc; ++i)
 			mm_sprintf_lite(&str, " %s", argv[i]);
 	}

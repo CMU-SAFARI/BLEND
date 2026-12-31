@@ -68,7 +68,7 @@ ax[1].grid(axis='y', linestyle='--', linewidth=0.5)
 
 ax[1].set_xticks(np.arange(0, 16, 1))
 ax[1].set_xlim([0,16])
-ax[1].set_ylim([0,0.35])
+ax[1].set_ylim([0,1])
 ax[1].tick_params(axis="x", which="both", pad=10, direction="in", left=True, labelleft=True) 
 ax[1].tick_params(axis="y", which="both", pad=10, direction="in", rotation=0, top=True) 
 

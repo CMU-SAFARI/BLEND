@@ -10,9 +10,9 @@ static inline void mm_cal_fuzzy_len(mm_reg1_t *r, const mm128_t *a)
 	int i;
 	r->mlen = r->blen = 0;
 	if (r->cnt <= 0) return;
-	r->mlen = r->blen = a[r->as].y>>32&0xff;
+	r->mlen = r->blen = MM_A_SPAN(a[r->as].y);
 	for (i = r->as + 1; i < r->as + r->cnt; ++i) {
-		int span = a[i].y>>32&0xff;
+		int span = MM_A_SPAN(a[i].y);
 		int tl = (int32_t)a[i].x - (int32_t)a[i-1].x;
 		int ql = (int32_t)a[i].y - (int32_t)a[i-1].y;
 		r->blen += tl > ql? tl : ql;
@@ -22,7 +22,7 @@ static inline void mm_cal_fuzzy_len(mm_reg1_t *r, const mm128_t *a)
 
 static inline void mm_reg_set_coor(mm_reg1_t *r, int32_t qlen, const mm128_t *a, int is_qstrand)
 { // NB: r->as and r->cnt MUST BE set correctly for this function to work
-	int32_t k = r->as, q_span = (int32_t)(a[k].y>>32&0xff);
+	int32_t k = r->as, q_span = (int32_t)(MM_A_SPAN(a[k].y));
 	r->rev = a[k].x>>63;
 	r->rid = a[k].x<<1>>33;
 	r->rs = (int32_t)a[k].x + 1 > q_span? (int32_t)a[k].x + 1 - q_span : 0; // NB: target span may be shorter, so this test is necessary
@@ -61,7 +61,7 @@ mm_reg1_t *mm_gen_regs(void *km, uint32_t hash, int qlen, int n_u, uint64_t *u, 
 	z = (mm128_t*)kmalloc(km, n_u * 16);
 	for (i = k = 0; i < n_u; ++i) {
 		uint32_t h;
-		h = (uint32_t)hash64((hash64(a[k].x) + hash64(a[k].y)) ^ hash);
+		h = (uint32_t)hash64((hash64(a[k].x) + hash64(MM_A_Y_HASH(a[k].y))) ^ hash);
 		z[i].x = u[i] ^ h; // u[i] -- higher 32 bits: chain score; lower 32 bits: number of seeds in the chain
 		z[i].y = (uint64_t)k << 32 | (int32_t)u[i];
 		k += (int32_t)u[i];

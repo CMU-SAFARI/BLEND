@@ -201,6 +201,11 @@ int mm_max_spsc_bonus(const mm_mapopt_t *mo)
 
 int mm_check_opt(const mm_idxopt_t *io, const mm_mapopt_t *mo)
 {
+	if ((io->flag & MM_I_BLEND) && (io->blend_n < 1 || io->blend_n > 2047 || io->blend_bits < 0 || io->blend_bits > 56)) {
+		if (mm_verbose >= 1)
+			fprintf(stderr, "[ERROR]\033[1;31m BLEND seeds need --neighbors in [1,2047] and --fixed-bits in [0,56]\033[0m\n");
+		return -9;
+	}
 	if (mo->bw > mo->bw_long) {
 		if (mm_verbose >= 1)
 			fprintf(stderr, "[ERROR]\033[1;31m with '-rNUM1,NUM2', NUM1 (%d) can't be larger than NUM2 (%d)\033[0m\n", mo->bw, mo->bw_long);

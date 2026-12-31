@@ -503,7 +503,7 @@ static void mm_filter_bad_seeds_alt(void *km, int as1, int cnt1, mm128_t *a, int
 			int j = K[l], gap2, q_span_pre, rs2, qs2, m;
 			if ((int32_t)a[as1 + j].y - qe1 > max_ext || (int32_t)a[as1 + j].x - re1 > max_ext) break;
 			gap2 = ((int32_t)a[as1 + j].y - (int32_t)a[as1 + j - 1].y) - (int32_t)(a[as1 + j].x - a[as1 + j - 1].x);
-			q_span_pre = a[as1 + j - 1].y >> 32 & 0xff;
+			q_span_pre = MM_A_SPAN(a[as1 + j - 1].y);
 			rs2 = (int32_t)a[as1 + j - 1].x + q_span_pre;
 			qs2 = (int32_t)a[as1 + j - 1].y + q_span_pre;
 			m = rs2 - re1 < qs2 - qe1? rs2 - re1 : qs2 - qe1;
@@ -529,10 +529,10 @@ static void mm_fix_bad_ends(const mm_reg1_t *r, const mm128_t *a, int bw, int mi
 	int32_t i, l, m;
 	*as = r->as, *cnt = r->cnt;
 	if (r->cnt < 3) return;
-	m = l = a[r->as].y >> 32 & 0xff;
+	m = l = MM_A_SPAN(a[r->as].y);
 	for (i = r->as + 1; i < r->as + r->cnt - 1; ++i) {
 		int32_t lq, lr, min, max;
-		int32_t q_span = a[i].y >> 32 & 0xff;
+		int32_t q_span = MM_A_SPAN(a[i].y);
 		if (a[i].y & MM_SEED_LONG_JOIN) break;
 		lr = (int32_t)a[i].x - (int32_t)a[i-1].x;
 		lq = (int32_t)a[i].y - (int32_t)a[i-1].y;
@@ -544,10 +544,10 @@ static void mm_fix_bad_ends(const mm_reg1_t *r, const mm128_t *a, int bw, int mi
 		if (l >= bw << 1 || (m >= min_match && m >= bw) || m >= r->mlen >> 1) break;
 	}
 	*cnt = r->as + r->cnt - *as;
-	m = l = a[r->as + r->cnt - 1].y >> 32 & 0xff;
+	m = l = MM_A_SPAN(a[r->as + r->cnt - 1].y);
 	for (i = r->as + r->cnt - 2; i > *as; --i) {
 		int32_t lq, lr, min, max;
-		int32_t q_span = a[i+1].y >> 32 & 0xff;
+		int32_t q_span = MM_A_SPAN(a[i+1].y);
 		if (a[i+1].y & MM_SEED_LONG_JOIN) break;
 		lr = (int32_t)a[i+1].x - (int32_t)a[i].x;
 		lq = (int32_t)a[i+1].y - (int32_t)a[i].y;
@@ -568,10 +568,10 @@ static void mm_max_stretch(const mm_reg1_t *r, const mm128_t *a, int32_t *as, in
 	if (r->cnt < 2) return;
 
 	max_score = -1, max_i = -1, max_len = 0;
-	score = a[r->as].y >> 32 & 0xff, len = 1;
+	score = MM_A_SPAN(a[r->as].y), len = 1;
 	for (i = r->as + 1; i < r->as + r->cnt; ++i) {
 		int32_t lq, lr, q_span;
-		q_span = a[i].y >> 32 & 0xff;
+		q_span = MM_A_SPAN(a[i].y);
 		lr = (int32_t)a[i].x - (int32_t)a[i-1].x;
 		lq = (int32_t)a[i].y - (int32_t)a[i-1].y;
 		if (lq == lr) {
@@ -591,7 +591,7 @@ static void mm_max_stretch(const mm_reg1_t *r, const mm128_t *a, int32_t *as, in
 static int mm_seed_ext_score(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, const int8_t mat[25], int qlen, uint8_t *qseq0[2], const mm128_t *a)
 {
 	uint8_t *qseq, *tseq;
-	int q_span = a->y>>32&0xff, qs, qe, rs, re, rid, score, q_off, t_off, ext_len = opt->anchor_ext_len;
+	int q_span = MM_A_SPAN(a->y), qs, qe, rs, re, rid, score, q_off, t_off, ext_len = opt->anchor_ext_len;
 	void *qp;
 	rid = a->x<<1>>33;
 	re = (uint32_t)a->x + 1, rs = re - q_span;
@@ -622,13 +622,13 @@ static void mm_fix_bad_ends_splice(void *km, const mm_mapopt_t *opt, const mm_id
 	*as1 = r->as, *cnt1 = r->cnt;
 	if (r->cnt < 3) return;
 	log_gap = log((int32_t)a[r->as + 1].x - (int32_t)a[r->as].x);
-	if ((a[r->as].y>>32&0xff) < log_gap + opt->anchor_ext_shift) {
+	if ((MM_A_SPAN(a[r->as].y)) < log_gap + opt->anchor_ext_shift) {
 		score = mm_seed_ext_score(km, opt, mi, mat, qlen, qseq0, &a[r->as]);
 		if ((double)score / mat[0] < log_gap + opt->anchor_ext_shift) // a more exact format is "score < log_4(gap) + shift"
 			++(*as1), --(*cnt1);
 	}
 	log_gap = log((int32_t)a[r->as + r->cnt - 1].x - (int32_t)a[r->as + r->cnt - 2].x);
-	if ((a[r->as + r->cnt - 1].y>>32&0xff) < log_gap + opt->anchor_ext_shift) {
+	if ((MM_A_SPAN(a[r->as + r->cnt - 1].y)) < log_gap + opt->anchor_ext_shift) {
 		score = mm_seed_ext_score(km, opt, mi, mat, qlen, qseq0, &a[r->as + r->cnt - 1]);
 		if ((double)score / mat[0] < log_gap + opt->anchor_ext_shift)
 			--(*cnt1);
@@ -663,8 +663,9 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 
 	if (is_sr && !(mi->flag & MM_I_HPC)) {
 		mm_max_stretch(r, a, &as1, &cnt1);
-		rs = (int32_t)a[as1].x + 1 - (int32_t)(a[as1].y>>32&0xff);
-		qs = (int32_t)a[as1].y + 1 - (int32_t)(a[as1].y>>32&0xff);
+		if (mi->flag & MM_I_BLEND) mm_blend_trim_ends(opt, mi, qlen, qseq0, a, 1, &as1, &cnt1);
+		rs = (int32_t)a[as1].x + 1 - (int32_t)(MM_A_SPAN(a[as1].y));
+		qs = (int32_t)a[as1].y + 1 - (int32_t)(MM_A_SPAN(a[as1].y));
 		re = (int32_t)a[as1+cnt1-1].x + 1;
 		qe = (int32_t)a[as1+cnt1-1].y + 1;
 	} else {
@@ -676,6 +677,7 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 		} else as1 = r->as, cnt1 = r->cnt;
 		mm_filter_bad_seeds(km, as1, cnt1, a, 10, 40, opt->max_gap>>1, 10);
 		mm_filter_bad_seeds_alt(km, as1, cnt1, a, 30, opt->max_gap>>1);
+		if (mi->flag & MM_I_BLEND) mm_blend_trim_ends(opt, mi, qlen, qseq0, a, 0, &as1, &cnt1);
 		mm_adjust_minier(mi, qseq0, &a[as1], &rs, &qs);
 		mm_adjust_minier(mi, qseq0, &a[as1 + cnt1 - 1], &re, &qe);
 	}
@@ -703,14 +705,14 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 		re0 = re + l < (int32_t)mi->seq[rid].len? re + l : mi->seq[rid].len;
 	} else {
 		// compute rs0 and qs0
-		rs0 = (int32_t)a[r->as].x + 1 - (int32_t)(a[r->as].y>>32&0xff);
-		qs0 = (int32_t)a[r->as].y + 1 - (int32_t)(a[r->as].y>>32&0xff);
+		rs0 = (int32_t)a[r->as].x + 1 - (int32_t)(MM_A_SPAN(a[r->as].y));
+		qs0 = (int32_t)a[r->as].y + 1 - (int32_t)(MM_A_SPAN(a[r->as].y));
 		if (rs0 < 0) rs0 = 0; // this may happen when HPC is in use
 		assert(qs0 >= 0); // this should never happen, or it is logic error
 		rs1 = qs1 = 0;
 		for (i = r->as - 1, l = 0; i >= 0 && a[i].x>>32 == a[r->as].x>>32; --i) { // inspect nearby seeds
-			int32_t x = (int32_t)a[i].x + 1 - (int32_t)(a[i].y>>32&0xff);
-			int32_t y = (int32_t)a[i].y + 1 - (int32_t)(a[i].y>>32&0xff);
+			int32_t x = (int32_t)a[i].x + 1 - (int32_t)(MM_A_SPAN(a[i].y));
+			int32_t y = (int32_t)a[i].y + 1 - (int32_t)(MM_A_SPAN(a[i].y));
 			if (x < rs0 && y < qs0) {
 				if (++l > opt->min_cnt) {
 					l = rs0 - x > qs0 - y? rs0 - x : qs0 - y;
@@ -808,6 +810,8 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 		} else mm_adjust_minier(mi, qseq0, &a[as1 + i], &re, &qe);
 		re1 = re, qe1 = qe;
 		if (i == cnt1 - 1 || (a[as1+i].y&MM_SEED_LONG_JOIN) || (qe - qs >= opt->min_ksw_len && re - rs >= opt->min_ksw_len)) { // gap filling
+			if ((mi->flag & MM_I_BLEND) && i < cnt1 - 1 && qe - qs < opt->min_ksw_len * 10 && re - rs < opt->min_ksw_len * 10 && !mm_blend_cut_ok(opt, mi, qlen, qseq0, &a[as1 + i], 0))
+				continue; // BLEND: no cut at an anchor that is not exact, align through it; but keep the pieces short
 			int j, bw1 = bw_long, zdrop_code;
 			if (a[as1+i].y & MM_SEED_LONG_JOIN)
 				bw1 = qe - qs > re - rs? qe - qs : re - rs;

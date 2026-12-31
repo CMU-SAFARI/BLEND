@@ -10,11 +10,15 @@ echo 'Number of Alignments';
 for i in `echo *.samtools.out`; do echo $i; cat $i; done
 echo;
 
+echo 'Alignment quality (samtools stats):';
+for i in `echo *.alnstats`; do if [ ! -e "$i" ]; then continue; fi; echo $i; grep -E '^(raw total sequences|reads mapped|bases mapped \(cigar\)|mismatches|error rate|supplementary alignments):' $i; done
+echo;
+
 echo 'Read mapping accuracy (reported only for simulated reads)';
 for i in `echo *mapeval`; do echo $i; cat $i; done
 
 echo 'Timing and memory usage results:'
-for i in `echo *.time`; do echo $i; 
+for i in `echo *.time`; do if [ ! -e "$i" ]; then continue; fi; echo $i; 
 	awk '{
 		if(NR == 2){
 			time = $NF

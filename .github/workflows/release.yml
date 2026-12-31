@@ -1,0 +1,128 @@
+name: Build and Publish Release
+
+# Pushing a version tag (e.g., v1.1) compiles BLEND, and publishes a release with the binaries and the source code.
+# The message of the tag (git tag -a v1.1 -m "...") is the release message. If the tag has no message, the
+# "Changes in version ..." section of README.md is used. The tag must match BLEND_VERSION in src/blend.h.
+# Running the workflow manually compiles and tests BLEND without publishing a release.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  source:
+    name: Source code and release message
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Check the version
+        run: |
+          VER=$(sed -n 's/^#define BLEND_VERSION "\([^"]*\)".*/\1/p' src/blend.h)
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$VER" ]; then
+            echo "::error::The tag ($GITHUB_REF_NAME) does not match BLEND_VERSION ($VER) in src/blend.h"
+            exit 1
+          fi
+
+      - name: Package the source code and the release message
+        run: |
+          mkdir release_dist
+          git archive --format=tar.gz --prefix="BLEND-$VER/" -o "release_dist/BLEND-$VER.tar.gz" HEAD
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then git fetch -q --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"; fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$(git cat-file -t "refs/tags/$GITHUB_REF_NAME")" = "tag" ]; then
+            git for-each-ref --format='%(contents)' "refs/tags/$GITHUB_REF_NAME" > release_dist/message.md
+          else
+            awk -v h="## Changes in version $VER" '$0==h{p=1; next} /^## /{p=0} p' README.md | sed "s#](\./#](https://github.com/$GITHUB_REPOSITORY/blob/v$VER/#g" > release_dist/message.md
+          fi
+          grep -q '[^[:space:]]' release_dist/message.md || { echo "::error::There is no release message"; exit 1; }
+          cat release_dist/message.md
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-source
+          path: release_dist/
+
+  binary:
+    name: Binary (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux-x86_64
+            os: ubuntu-22.04
+          - label: macOS-arm64
+            os: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install zlib (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev
+
+      - name: Compile (Linux, static binary that runs on any distribution)
+        if: runner.os == 'Linux'
+        run: make LIBS="-static -lm -lz -lpthread"
+
+      - name: Compile (macOS 11 or newer)
+        if: runner.os == 'macOS'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: make
+
+      - name: Test
+        run: |
+          make test
+          bin/blend -ax map-ont src/minimap2/test/MT-human.fa src/minimap2/test/MT-orang.fa > test.sam
+          test "$(grep -vc '^@' test.sam)" -gt 0
+
+      - name: Package
+        run: |
+          VER=$(sed -n 's/^#define BLEND_VERSION "\([^"]*\)".*/\1/p' src/blend.h)
+          DIR="BLEND-$VER-${{ matrix.label }}"
+          mkdir -p release_dist "$DIR"
+          cp bin/blend LICENSE README.md "$DIR/"
+          tar czf "release_dist/$DIR.tar.gz" "$DIR"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.label }}
+          path: release_dist/
+
+  publish:
+    name: Publish the release
+    needs: [source, binary]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release_dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release_dist
+        run: |
+          sha256sum BLEND-*.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create the GitHub release
+        uses: softprops/action-gh-release@v3
+        with:
+          name: BLEND ${{ github.ref_name }}
+          body_path: release_dist/message.md
+          files: |
+            release_dist/BLEND-*.tar.gz
+            release_dist/SHA256SUMS.txt

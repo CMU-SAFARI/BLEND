@@ -48,12 +48,21 @@
 #define MM_F_WEAK_PAIRING  (0x4000000000LL)
 #define MM_F_SR_RNA        (0x8000000000LL)
 #define MM_F_OUT_JUNC      (0x10000000000LL)
+#define MM_F_NO_BLEND_VERIFY (0x1000000000000LL) // BLEND: do not check the anchors where the alignment is cut into pieces
 
 #define MM_I_HPC          0x1
 #define MM_I_NO_SEQ       0x2
 #define MM_I_NO_NAME      0x4
+// BLEND seeds. The parameters travel in the index flag, so they reach every place that sketches
+// and are stored in the index file: bit 8 BLEND on, bit 9 BLEND-S, bits 12-18 hash bits, bits 20-30 neighbors.
+#define MM_I_BLEND        0x100
+#define MM_I_BLEND_S      0x200
+#define MM_I_BLEND_BITS(flag)    ((int)((flag) >> 12 & 0x7f))
+#define MM_I_BLEND_N(flag)       ((int)((flag) >> 20 & 0x7ff))
+#define MM_I_BLEND_PACK(bits, n) ((int)(bits) << 12 | (int)(n) << 20)
 
 #define MM_IDX_MAGIC   "MMI\2"
+#define MM_IDX_MAGIC_BLEND "MMB\1" // an index of BLEND seeds; a minimap2 without BLEND must not read it as minimizers
 
 #define MM_MAX_SEG       255
 
@@ -131,6 +140,7 @@ typedef struct {
 	short k, w, flag, bucket_bits;
 	int64_t mini_batch_size;
 	uint64_t batch_size;
+	int blend_bits, blend_n; // BLEND (with MM_I_BLEND in flag): hash bits per k-mer (0: 2k) and k-mers per seed
 } mm_idxopt_t;
 
 typedef struct {
@@ -313,7 +323,8 @@ void mm_idx_dump(FILE *fp, const mm_idx_t *mi);
  *
  * @param w            minimizer window size
  * @param k            minimizer k-mer size
- * @param is_hpc       use HPC k-mer if true
+ * @param is_hpc       use HPC k-mer if true; for BLEND seeds, the index flags instead:
+ *                     MM_I_BLEND | MM_I_BLEND_PACK(hash_bits, n_kmers) [| MM_I_BLEND_S] [| MM_I_HPC]
  * @param bucket_bits  number of bits for the first level of the hash table
  * @param n            number of sequences
  * @param seq          sequences in A/C/G/T

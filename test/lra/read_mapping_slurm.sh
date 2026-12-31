@@ -2,7 +2,7 @@
 
 THREAD=32
 THREAD_SORT=8
-TOT_THREAD=40
+TOT_THREAD=${THREAD} #mapping and sorting run one after the other
 
 SLURM_OPTIONS="-p bio"
 

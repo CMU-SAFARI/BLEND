@@ -79,7 +79,7 @@ for i in `echo ./*_overlap.stats`; do echo $i; cat $i | awk '{
 
 echo;
 echo 'Timing and memory usage results:'
-for i in `echo *.time`; do echo $i; 
+for i in `echo *.time`; do if [ ! -e "$i" ]; then continue; fi; echo $i; 
 	awk '{
 		if(NR == 2){
 			time = $NF

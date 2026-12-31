@@ -115,6 +115,8 @@ void mm_idx_stat(const mm_idx_t *mi)
 	uint32_t i;
 	uint64_t sum = 0, len = 0;
 	fprintf(stderr, "[M::%s] kmer size: %d; skip: %d; is_hpc: %d; #seq: %d\n", __func__, mi->k, mi->w, mi->flag&MM_I_HPC, mi->n_seq);
+	if (mi->flag & MM_I_BLEND)
+		fprintf(stderr, "[M::%s] BLEND-%c seeds: %d k-mers per seed, %d hash bits\n", __func__, mi->flag & MM_I_BLEND_S? 'S' : 'I', MM_I_BLEND_N(mi->flag), MM_I_BLEND_BITS(mi->flag)? MM_I_BLEND_BITS(mi->flag) : 2 * mi->k);
 	for (i = 0; i < mi->n_seq; ++i)
 		len += mi->seq[i].len;
 	for (i = 0; i < 1U<<mi->b; ++i)
@@ -371,7 +373,7 @@ static void *worker_pipeline(void *shared, int step, void *in)
 		for (i = 0; i < s->n_seq; ++i) {
 			mm_bseq1_t *t = &s->seq[i];
 			if (t->l_seq > 0)
-				mm_sketch(0, t->seq, t->l_seq, p->mi->w, p->mi->k, t->rid, p->mi->flag&MM_I_HPC, &s->a);
+				mm_sketch_idx(0, t->seq, t->l_seq, p->mi->w, p->mi->k, t->rid, p->mi->flag, 0, &s->a);
 			else if (mm_verbose >= 2)
 				fprintf(stderr, "[WARNING] the length database sequence '%s' is 0\n", t->name);
 			free(t->seq); free(t->name);
@@ -429,7 +431,8 @@ mm_idx_t *mm_idx_str(int w, int k, int is_hpc, int bucket_bits, int n, const cha
 	if (n <= 0) return 0;
 	for (i = 0; i < n; ++i) // get the total length
 		sum_len += strlen(seq[i]);
-	if (is_hpc) flag |= MM_I_HPC;
+	if (is_hpc & MM_I_BLEND) flag |= is_hpc & (MM_I_HPC | MM_I_BLEND | MM_I_BLEND_S | MM_I_BLEND_PACK(0x7f, 0x7ff)); // BLEND: is_hpc carries the index flags
+	else if (is_hpc) flag |= MM_I_HPC;
 	if (name == 0) flag |= MM_I_NO_NAME;
 	if (bucket_bits < 0) bucket_bits = 14;
 	mi = mm_idx_init(w, k, bucket_bits, flag);
@@ -459,7 +462,7 @@ mm_idx_t *mm_idx_str(int w, int k, int is_hpc, int bucket_bits, int n, const cha
 		sum_len += p->len;
 		if (p->len > 0) {
 			a.n = 0;
-			mm_sketch(0, s, p->len, w, k, i, is_hpc, &a);
+			mm_sketch_idx(0, s, p->len, w, k, i, flag, 0, &a);
 			mm_idx_add(mi, a.n, a.a);
 		}
 	}
@@ -478,7 +481,7 @@ void mm_idx_dump(FILE *fp, const mm_idx_t *mi)
 	uint32_t x[5], i;
 
 	x[0] = mi->w, x[1] = mi->k, x[2] = mi->b, x[3] = mi->n_seq, x[4] = mi->flag;
-	fwrite(MM_IDX_MAGIC, 1, 4, fp);
+	fwrite(mi->flag & MM_I_BLEND? MM_IDX_MAGIC_BLEND : MM_IDX_MAGIC, 1, 4, fp);
 	fwrite(x, 4, 5, fp);
 	for (i = 0; i < mi->n_seq; ++i) {
 		if (mi->seq[i].name) {
@@ -521,8 +524,9 @@ mm_idx_t *mm_idx_load(FILE *fp)
 	mm_idx_t *mi;
 
 	if (fread(magic, 1, 4, fp) != 4) return 0;
-	if (strncmp(magic, MM_IDX_MAGIC, 4) != 0) return 0;
+	if (strncmp(magic, MM_IDX_MAGIC, 4) != 0 && strncmp(magic, MM_IDX_MAGIC_BLEND, 4) != 0) return 0;
 	if (fread(x, 4, 5, fp) != 5) return 0;
+	if ((strncmp(magic, MM_IDX_MAGIC_BLEND, 4) == 0) != !!(x[4] & MM_I_BLEND)) return 0; // the magic and the flags must agree
 	mi = mm_idx_init(x[0], x[1], x[2], x[4]);
 	mi->n_seq = x[3];
 	mi->seq = (mm_idx_seq_t*)kcalloc(mi->km, mi->n_seq, sizeof(mm_idx_seq_t));
@@ -585,7 +589,7 @@ int64_t mm_idx_is_idx(const char *fn)
 		lseek(fd, 0, SEEK_SET);
 #endif // WIN32
 		ret = read(fd, magic, 4);
-		if (ret == 4 && strncmp(magic, MM_IDX_MAGIC, 4) == 0)
+		if (ret == 4 && (strncmp(magic, MM_IDX_MAGIC, 4) == 0 || strncmp(magic, MM_IDX_MAGIC_BLEND, 4) == 0))
 			is_idx = 1;
 	}
 	close(fd);
@@ -623,10 +627,13 @@ mm_idx_t *mm_idx_reader_read(mm_idx_reader_t *r, int n_threads)
 	mm_idx_t *mi;
 	if (r->is_idx) {
 		mi = mm_idx_load(r->fp.idx);
+		if (mi && mm_verbose >= 2 && ((mi->flag ^ mm_idxopt_flag(&r->opt)) & (MM_I_BLEND | MM_I_BLEND_S | MM_I_BLEND_PACK(0x7f, 0x7ff)))) // BLEND
+			fprintf(stderr, "[WARNING]\033[1;31m The seeds of the prebuilt index (%s) are used, not the seeds asked for.\033[0m\n", mi->flag & MM_I_BLEND? (mi->flag & MM_I_BLEND_S? "BLEND-S" : "BLEND-I") : "minimizers");
+		else
 		if (mi && mm_verbose >= 2 && (mi->k != r->opt.k || mi->w != r->opt.w || (mi->flag&MM_I_HPC) != (r->opt.flag&MM_I_HPC)))
 			fprintf(stderr, "[WARNING]\033[1;31m Indexing parameters (-k, -w or -H) overridden by parameters used in the prebuilt index.\033[0m\n");
 	} else
-		mi = mm_idx_gen(r->fp.seq, r->opt.w, r->opt.k, r->opt.bucket_bits, r->opt.flag, r->opt.mini_batch_size, n_threads, r->opt.batch_size);
+		mi = mm_idx_gen(r->fp.seq, r->opt.w, r->opt.k, r->opt.bucket_bits, mm_idxopt_flag(&r->opt), r->opt.mini_batch_size, n_threads, r->opt.batch_size);
 	if (mi) {
 		if (r->fp_out) mm_idx_dump(r->fp_out, mi);
 		mi->index = r->n_parts++;

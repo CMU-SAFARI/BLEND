@@ -20,4 +20,4 @@ VOLUME /input
 VOLUME /output
 ENTRYPOINT ["/usr/local/bin/blend"]
 
-LABEL Name=blend Version=0.9
+LABEL Name=blend Version=1.1

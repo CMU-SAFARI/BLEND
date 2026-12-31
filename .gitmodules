@@ -1,3 +1,0 @@
-[submodule "src/lib/simde"]
-	path = src/lib/simde
-	url = https://github.com/simd-everywhere/simde

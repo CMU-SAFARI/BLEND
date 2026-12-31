@@ -87,6 +87,12 @@ static ko_longopt_t long_options[] = {
 	{ "pass1",          ko_required_argument, 362 },
 	{ "spsc-scale",     ko_required_argument, 363 },
 	{ "spsc0",          ko_required_argument, 364 },
+	{ "neighbors",      ko_required_argument, 401 }, // BLEND seeds
+	{ "fixed-bits",     ko_required_argument, 402 },
+	{ "strobemers",     ko_no_argument,       403 },
+	{ "immediate",      ko_no_argument,       404 },
+	{ "no-anchor-verify", ko_no_argument,     405 },
+	{ "no-blend",       ko_no_argument,       406 },
 	{ "dbg-seed-occ",   ko_no_argument,       501 },
 	{ "help",           ko_no_argument,       'h' },
 	{ "max-intron-len", ko_required_argument, 'G' },
@@ -136,6 +142,7 @@ int main(int argc, char *argv[])
 	mm_mapopt_t opt;
 	mm_idxopt_t ipt;
 	int i, c, n_threads = 3, n_parts, old_best_n = -1;
+	int blend_on = 1, n_preset = 0; // BLEND seeds are the default
 	float spsc_scale = 0.7f;
 	char *fnw = 0, *rg = 0, *fn_bed_junc = 0, *fn_bed_jump = 0, *fn_bed_pass1 = 0, *fn_spsc = 0, *s, *alt_list = 0;
 	FILE *fp_help = stderr;
@@ -147,9 +154,14 @@ int main(int argc, char *argv[])
 	mm_realtime0 = realtime();
 	mm_set_opt(0, &ipt, &opt);
 
+	while ((c = ketopt(&o, argc, argv, 1, opt_str, long_options)) >= 0) // --no-blend, anywhere on the command line: plain minimap2
+		if (c == 406) blend_on = 0;
+	o = KETOPT_INIT;
+
 	while ((c = ketopt(&o, argc, argv, 1, opt_str, long_options)) >= 0) { // test command line options and apply option -x/preset first
 		if (c == 'x') {
-			if (mm_set_opt(o.arg, &ipt, &opt) < 0) {
+			++n_preset;
+			if ((blend_on? mm_blend_set_opt(o.arg, &ipt, &opt) : mm_set_opt(o.arg, &ipt, &opt)) < 0) {
 				fprintf(stderr, "[ERROR] unknown preset '%s'\n", o.arg);
 				return 1;
 			}
@@ -161,6 +173,7 @@ int main(int argc, char *argv[])
 			return 1;
 		}
 	}
+	if (blend_on && n_preset == 0) mm_blend_set_opt(0, &ipt, &opt); // BLEND's settings when no preset is given
 	o = KETOPT_INIT;
 
 	while ((c = ketopt(&o, argc, argv, 1, opt_str, long_options)) >= 0) {
@@ -227,6 +240,11 @@ int main(int argc, char *argv[])
 		else if (c == 317) opt.end_bonus = atoi(o.arg); // --end-bonus
 		else if (c == 318) opt.flag |= MM_F_INDEPEND_SEG; // --no-pairing (deprecated)
 		else if (c == 320) ipt.flag |= MM_I_NO_SEQ; // --idx-no-seq
+		else if (c == 401) ipt.blend_n = atoi(o.arg), ipt.flag |= MM_I_BLEND; // --neighbors
+		else if (c == 402) ipt.blend_bits = atoi(o.arg), ipt.flag |= MM_I_BLEND; // --fixed-bits
+		else if (c == 403) ipt.flag |= MM_I_BLEND | MM_I_BLEND_S; // --strobemers
+		else if (c == 404) ipt.flag = (ipt.flag | MM_I_BLEND) & ~MM_I_BLEND_S; // --immediate
+		else if (c == 405) opt.flag |= MM_F_NO_BLEND_VERIFY; // --no-anchor-verify
 		else if (c == 321) opt.anchor_ext_shift = atoi(o.arg); // --end-seed-pen
 		else if (c == 322) opt.flag |= MM_F_FOR_ONLY; // --for-only
 		else if (c == 323) opt.flag |= MM_F_REV_ONLY; // --rev-only
@@ -314,7 +332,7 @@ int main(int argc, char *argv[])
 			if (mm_verbose >= 2)
 				fprintf(stderr, "[WARNING]\033[1;31m option -S is deprecated and may be removed in future. Please use --cs=long instead.\033[0m\n");
 		} else if (c == 'V') {
-			puts(MM_VERSION);
+			puts(mm_blend_version());
 			return 0;
 		} else if (c == 'r') {
 			opt.bw = (int)mm_parse_num2(o.arg, &s);
@@ -349,6 +367,8 @@ int main(int argc, char *argv[])
 			if (*s == ',') opt.e2 = strtol(s + 1, &s, 10);
 		}
 	}
+	if ((ipt.flag & MM_I_BLEND) && ipt.blend_n == 0) ipt.blend_n = 5; // BLEND seeds asked for without --neighbors
+	if (mm_blend_check(blend_on, &ipt) < 0) return 1;
 	if (!fnw && !(opt.flag&MM_F_CIGAR))
 		ipt.flag |= MM_I_NO_SEQ;
 	if (mm_check_opt(&ipt, &opt) < 0)
@@ -359,7 +379,7 @@ int main(int argc, char *argv[])
 	}
 
 	if (argc == o.ind || fp_help == stdout) {
-		fprintf(fp_help, "Usage: minimap2 [options] <target.fa>|<target.idx> [query.fa] [...]\n");
+		fprintf(fp_help, "Usage: blend [options] <target.fa>|<target.idx> [query.fa] [...]\n");
 		fprintf(fp_help, "Options:\n");
 		fprintf(fp_help, "  Indexing:\n");
 		fprintf(fp_help, "    -H           use homopolymer-compressed k-mer (preferrable for PacBio)\n");
@@ -367,6 +387,12 @@ int main(int argc, char *argv[])
 		fprintf(fp_help, "    -w INT       minimizer window size [%d]\n", ipt.w);
 		fprintf(fp_help, "    -I NUM       split index for every ~NUM input bases [8G]\n");
 		fprintf(fp_help, "    -d FILE      dump index to FILE []\n");
+		fprintf(fp_help, "    --neighbors INT  BLEND seeds: combine INT k-mers into one seed [%d]\n", ipt.blend_n);
+		fprintf(fp_help, "    --fixed-bits INT BLEND seeds: hash bits per k-mer, at most 56; fewer bits make seeds fuzzier (0: 2k) [%d]\n", ipt.blend_bits);
+		fprintf(fp_help, "    --strobemers     BLEND-S: a seed links --neighbors consecutive minimizers of one strand (set by the preset)\n");
+		fprintf(fp_help, "    --immediate      BLEND-I: a seed combines --neighbors overlapping k-mers (set by the preset)\n");
+		fprintf(fp_help, "    --no-anchor-verify  BLEND seeds: do not check the anchors where the alignment is cut into pieces\n");
+		fprintf(fp_help, "    --no-blend       minimizers in place of BLEND seeds: plain minimap2 %s\n", MM_VERSION);
 		fprintf(fp_help, "  Mapping:\n");
 		fprintf(fp_help, "    -f FLOAT     filter out top FLOAT fraction of repetitive minimizers [%g]\n", opt.mid_occ_frac);
 		fprintf(fp_help, "    -g NUM       stop chain enlongation if there are no minimizers in INT-bp [%d]\n", opt.max_gap);
@@ -413,7 +439,9 @@ int main(int argc, char *argv[])
 		fprintf(fp_help, "                 - asm5/asm10/asm20 - asm-to-ref mapping, for ~0.1/1/5%% sequence divergence\n");
 		fprintf(fp_help, "                 - sr - short reads against a reference\n");
 		fprintf(fp_help, "                 - map-pb/map-hifi/map-ont/map-iclr - CLR/HiFi/Nanopore/ICLR vs reference mapping\n");
-		fprintf(fp_help, "                 - ava-pb/ava-ont - PacBio CLR/Nanopore read overlap\n");
+		fprintf(fp_help, "                 - ava-pb/ava-ont/ava-hifi - PacBio CLR/Nanopore/HiFi read overlap\n");
+		fprintf(fp_help, "                 BLEND seeds: map-ont, ava-ont, map-pb, ava-pb, map-hifi, ava-hifi, sr, and no preset (= map-hifi).\n");
+		fprintf(fp_help, "                 Each of them sets the seed type and all other BLEND parameters. The other presets use minimizers.\n");
 		fprintf(fp_help, "\nSee `man ./minimap2.1' for detailed description of these and other advanced command-line options.\n");
 		return fp_help == stdout? 0 : 1;
 	}
@@ -422,6 +450,7 @@ int main(int argc, char *argv[])
 		fprintf(stderr, "[ERROR] incorrect input: in the sr mode, please specify no more than two query files.\n");
 		return 1;
 	}
+	mm_blend_note(blend_on, &ipt);
 	idx_rdr = mm_idx_reader_open(argv[o.ind], &ipt, fnw);
 	if (idx_rdr == 0) {
 		fprintf(stderr, "[ERROR] failed to open file '%s': %s\n", argv[o.ind], strerror(errno));
@@ -436,6 +465,12 @@ int main(int argc, char *argv[])
 		fprintf(stderr, "[WARNING]\033[1;31m `-N 0' reduces alignment accuracy. Please use --secondary=no to suppress secondary alignments.\033[0m\n");
 	while ((mi = mm_idx_reader_read(idx_rdr, n_threads)) != 0) {
 		int ret;
+		if (!blend_on && (mi->flag & MM_I_BLEND)) {
+			fprintf(stderr, "[ERROR] the prebuilt index holds BLEND seeds: it cannot be used with --no-blend.\n");
+			mm_idx_destroy(mi);
+			mm_idx_reader_close(idx_rdr);
+			return 1;
+		}
 		if ((opt.flag & MM_F_CIGAR) && (mi->flag & MM_I_NO_SEQ)) {
 			fprintf(stderr, "[ERROR] the prebuilt index doesn't contain sequences.\n");
 			mm_idx_destroy(mi);
@@ -445,11 +480,11 @@ int main(int argc, char *argv[])
 		if ((opt.flag & MM_F_OUT_SAM) && idx_rdr->n_parts == 1) {
 			if (mm_idx_reader_eof(idx_rdr)) {
 				if (opt.split_prefix == 0)
-					ret = mm_write_sam_hdr(mi, rg, MM_VERSION, argc, argv);
+					ret = mm_write_sam_hdr(mi, rg, mm_blend_version(), argc, argv);
 				else
-					ret = mm_write_sam_hdr(0, rg, MM_VERSION, argc, argv);
+					ret = mm_write_sam_hdr(0, rg, mm_blend_version(), argc, argv);
 			} else {
-				ret = mm_write_sam_hdr(0, rg, MM_VERSION, argc, argv);
+				ret = mm_write_sam_hdr(0, rg, mm_blend_version(), argc, argv);
 				if (opt.split_prefix == 0 && mm_verbose >= 2)
 					fprintf(stderr, "[WARNING]\033[1;31m For a multi-part index, no @SQ lines will be outputted. Please use --split-prefix.\033[0m\n");
 			}
@@ -516,7 +551,7 @@ int main(int argc, char *argv[])
 	}
 
 	if (mm_verbose >= 3) {
-		fprintf(stderr, "[M::%s] Version: %s\n", __func__, MM_VERSION);
+		fprintf(stderr, "[M::%s] Version: %s\n", __func__, mm_blend_version());
 		fprintf(stderr, "[M::%s] CMD:", __func__);
 		for (i = 0; i < argc; ++i)
 			fprintf(stderr, " %s", argv[i]);

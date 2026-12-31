@@ -2,7 +2,7 @@
 
 THREAD=32
 THREAD_SORT=8
-TOT_THREAD=40
+TOT_THREAD=${THREAD} #mapping and sorting run one after the other
 
 SLURM_OPTIONS="-p bio"
 
@@ -14,8 +14,7 @@ REF="../data/e.coli-pb-sequelii/ref.fa"
 PRESET="map-pb"
 
 mkdir -p ${OUTDIR}
-sbatch -J wm2.${PREFIX} -o ${OUTDIR}/${PREFIX}.out -e ${OUTDIR}/${PREFIX}.err -c ${TOT_THREAD} $SLURM_OPTIONS --wrap="/usr/bin/time -vpo ${OUTDIR}/${PREFIX}.
-time bash ../scripts/winnowmap-map.sh ${OUTDIR} ${PREFIX} ${READS} ${REF} ${THREAD} ${THREAD_SORT} ${PRESET}"
+sbatch -J wm2.${PREFIX} -o ${OUTDIR}/${PREFIX}.out -e ${OUTDIR}/${PREFIX}.err -c ${TOT_THREAD} $SLURM_OPTIONS --wrap="/usr/bin/time -vpo ${OUTDIR}/${PREFIX}.time bash ../scripts/winnowmap-map.sh ${OUTDIR} ${PREFIX} ${READS} ${REF} ${THREAD} ${THREAD_SORT} ${PRESET}"
 
 #e.coli-pb-rs
 OUTDIR="./e.coli-pb-rs/read_mapping/"
